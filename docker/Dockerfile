@@ -1,32 +1,46 @@
-FROM alpine:3.18
+FROM php:8.4-fpm-alpine
 
-RUN apk --no-cache add php82 php82-fpm php82-mysqli php82-json php82-openssl php82-curl \
-    php82-zlib php82-xml php82-phar php82-intl php82-dom php82-xmlreader php82-ctype php82-session \
-    php82-mbstring php82-gd php82-iconv php82-simplexml php82-sodium php82-pdo php82-pdo_mysql php82-tokenizer \
-    php82-fileinfo php82-zip imagemagick php82-pecl-imagick php82-pecl-xdebug php82-xmlwriter \
-    nginx supervisor curl bash vim
+# System deps
+RUN apk add --no-cache \
+    nginx supervisor curl bash vim \
+    imagemagick imagemagick-dev \
+    icu-dev libzip-dev zlib-dev \
+    libpng-dev libjpeg-turbo-dev freetype-dev \
+    oniguruma-dev \
+    autoconf g++ make linux-headers pkgconf
 
-RUN ln -s /usr/bin/php82 /usr/bin/php
+# PHP extensions (core)
+RUN docker-php-ext-configure gd --with-freetype --with-jpeg \
+ && docker-php-ext-install -j$(nproc) \
+    pdo pdo_mysql mysqli \
+    intl \
+    mbstring \
+    zip \
+    opcache \
+    gd
 
-# Configure nginx
-COPY config/xdebug.ini /etc/php7/conf.d/xdebug.ini
+# PECL extensions (imagick + xdebug)
+RUN pecl install imagick xdebug \
+ && docker-php-ext-enable imagick xdebug
+
+ RUN docker-php-ext-install pdo pdo_mysql mysqli
+
+# Composer
+COPY --from=composer:latest /usr/bin/composer /usr/bin/composer
+
+# Nginx config
 COPY config/nginix/template/nginx.template.conf /etc/nginx/nginx.conf
 
-# Configure PHP-FPM
-COPY config/fpm-pool.conf /etc/php7/php-fpm.d/www.conf
-COPY config/php.ini /etc/php7/conf.d/custom.ini
+# PHP config (IMPORTANT: paths change vs apk php82/php7)
+COPY config/php.ini /usr/local/etc/php/conf.d/custom.ini
+COPY config/xdebug.ini /usr/local/etc/php/conf.d/xdebug.ini
 
-# Install composer from the official image
-COPY --from=composer /usr/bin/composer /usr/bin/composer
+# PHP-FPM pool config
+COPY config/fpm-pool.conf /usr/local/etc/php-fpm.d/www.conf
 
-# Setup document root
-RUN mkdir -p /var/www/html
-
-# Add application
 WORKDIR /var/www/html
 
-# Expose the port nginx is reachable on
+# Expose nginx port (your compose maps 81 -> 8080)
 EXPOSE 8080
 
-# Let supervisord start nginx & php-fpm
 CMD ["sh", "./docker/run.sh"]
